@@ -90,6 +90,7 @@ handles.PDV_Data = [];
 handles.selectedIndex = 0;
 
 guidata(hObject, handles);
+applyOnlineLayoutFix(hObject);
 
 % UIWAIT makes mainPDV wait for user response (see UIRESUME)
 % uiwait(handles.figure1);
@@ -626,4 +627,150 @@ end
 
 
 % --------------------------------------------------------------------
+function applyOnlineLayoutFix(hObject)
+% Fit oversized GUIDE layout to the current screen/MATLAB Online viewport,
+% enable proportional resizing, and fix dark-theme contrast on white inputs.
+
+margin = 15;
+excludeTypes = {'uimenu', 'uitoolbar', 'uicontextmenu'};
+nestedLayoutTypes = {'uicontrol', 'uipanel', 'uibuttongroup', 'uitabgroup', 'axes', 'uitable'};
+
+% 1. Collect direct layout children of the figure
+allDirect = get(hObject, 'Children');
+layoutChildren = gobjects(0);
+for k = 1:numel(allDirect)
+    c = allDirect(k);
+    if isprop(c, 'Position') && isprop(c, 'Units') && ...
+            ~any(strcmpi(get(c, 'Type'), excludeTypes))
+        layoutChildren(end+1) = c; %#ok<AGROW>
+    end
+end
+
+% 2. Read ScreenSize in pixels
+oldRootUnits = get(0, 'Units');
+set(0, 'Units', 'pixels');
+screenSize = get(0, 'ScreenSize');
+set(0, 'Units', oldRootUnits);
+
+if ~isempty(layoutChildren)
+    % Convert nested children inside uipanel/uitab/uibuttongroup to
+    % 'normalized' BEFORE shrinking their parent containers so they scale
+    % proportionally inside each panel/tab.
+    for k = 1:numel(layoutChildren)
+        parentObj = layoutChildren(k);
+        parentType = lower(get(parentObj, 'Type'));
+        if strcmp(parentType, 'uitabgroup')
+            tabs = get(parentObj, 'Children');
+            origSelected = get(parentObj, 'SelectedTab');
+            for ti = 1:numel(tabs)
+                if strcmpi(get(tabs(ti), 'Type'), 'uitab')
+                    set(parentObj, 'SelectedTab', tabs(ti));
+                    drawnow limitrate;
+                    nested = findall(tabs(ti), '-property', 'Units', '-property', 'Position');
+                    for ni = 1:numel(nested)
+                        nc = nested(ni);
+                        if nc == tabs(ti) || ~any(strcmpi(get(nc, 'Type'), nestedLayoutTypes))
+                            continue;
+                        end
+                        origU = get(nc, 'Units');
+                        origP = get(nc, 'Position');
+                        set(nc, 'Units', 'normalized');
+                        normP = get(nc, 'Position');
+                        if any(~isfinite(normP))
+                            set(nc, 'Units', origU, 'Position', origP);
+                        end
+                    end
+                end
+            end
+            if ~isempty(origSelected) && isgraphics(origSelected)
+                set(parentObj, 'SelectedTab', origSelected);
+            end
+        elseif strcmp(parentType, 'uipanel') || strcmp(parentType, 'uibuttongroup')
+            nested = findall(parentObj, '-property', 'Units', '-property', 'Position');
+            for ni = 1:numel(nested)
+                nc = nested(ni);
+                if nc == parentObj || ~any(strcmpi(get(nc, 'Type'), nestedLayoutTypes))
+                    continue;
+                end
+                set(nc, 'Units', 'normalized');
+            end
+        end
+    end
+
+    % Switch direct layout children to pixels and compute union bounding box
+    nCh = numel(layoutChildren);
+    origPos = zeros(nCh, 4);
+    minX = inf;
+    minY = inf;
+    maxX = -inf;
+    maxY = -inf;
+    for k = 1:nCh
+        c = layoutChildren(k);
+        set(c, 'Units', 'pixels');
+        p = get(c, 'Position');
+        origPos(k, :) = p;
+        left = p(1);
+        bottom = p(2);
+        right = p(1) + p(3);
+        top = p(2) + p(4);
+        if strcmpi(get(c, 'Type'), 'axes') && strcmpi(get(c, 'Visible'), 'on') && isprop(c, 'TightInset')
+            ti = max(get(c, 'TightInset'), 0);
+            left = left - ti(1);
+            bottom = bottom - ti(2);
+            right = right + ti(3);
+            top = top + ti(4);
+        end
+        minX = min(minX, left);
+        minY = min(minY, bottom);
+        maxX = max(maxX, right);
+        maxY = max(maxY, top);
+    end
+end
+
+% 3. Enable Resize and fit figure Position within ~90% of ScreenSize
+set(hObject, 'Resize', 'on', 'Units', 'pixels');
+targetW = min(round(screenSize(3) * 0.90), max(400, screenSize(3) - 40));
+targetH = min(round(screenSize(4) * 0.85), max(300, screenSize(4) - 80));
+figX = screenSize(1) + max(10, round((screenSize(3) - targetW) / 2));
+figY = screenSize(2) + max(20, round((screenSize(4) - targetH) / 2) - 15);
+set(hObject, 'Position', [figX, figY, targetW, targetH]);
+
+% Read back actual inner size in case MATLAB Online clamps figure bounds
+figPos = get(hObject, 'Position');
+innerW = figPos(3);
+innerH = figPos(4);
+
+% 4. Rescale and translate direct children with 15 px margin, then normalize
+if ~isempty(layoutChildren)
+    bboxW = maxX - minX;
+    bboxH = maxY - minY;
+    availW = max(1, innerW - 2 * margin);
+    availH = max(1, innerH - 2 * margin);
+    if bboxW > 0 && bboxH > 0
+        scaleX = availW / bboxW;
+        scaleY = availH / bboxH;
+        for k = 1:numel(layoutChildren)
+            p = origPos(k, :);
+            newPos = [ ...
+                margin + (p(1) - minX) * scaleX, ...
+                margin + (p(2) - minY) * scaleY, ...
+                max(1, p(3) * scaleX), ...
+                max(1, p(4) * scaleY) ];
+            set(layoutChildren(k), 'Position', newPos);
+        end
+    end
+
+    for k = 1:numel(layoutChildren)
+        set(layoutChildren(k), 'Units', 'normalized');
+    end
+end
+
+% 5. Fix UI-04 dark-theme contrast on white-background uicontrols
+controls = findall(hObject, 'Type', 'uicontrol');
+for k = 1:numel(controls)
+    bg = get(controls(k), 'BackgroundColor');
+    if isnumeric(bg) && numel(bg) == 3 && mean(bg) > 0.8
+        set(controls(k), 'ForegroundColor', [0 0 0]);
+    end
+end
 
