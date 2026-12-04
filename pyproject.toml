@@ -1,0 +1,68 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dlott-pdv"
+version = "0.1.0"
+description = "Photon Doppler Velocimetry (PDV) DSP, batch pipeline, and PySide6/PyQtGraph workbench ported from DlottDataProcessing."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.12",
+    "h5py>=3.10",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+ui = [
+    "PySide6>=6.7",
+    "pyqtgraph>=0.13",
+]
+numba = [
+    "numba>=0.59",
+]
+all = [
+    "PySide6>=6.7",
+    "pyqtgraph>=0.13",
+    "numba>=0.59",
+]
+
+# Registered in PR 5.2 once src/pdv/pipeline/cli.py is implemented:
+# [project.scripts]
+# pdv = "pdv.pipeline.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-qt>=4.4",
+    "ruff>=0.6",
+    "mypy>=1.11",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pdv"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "D"]
+ignore = ["D104"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src"
+warn_unused_configs = true
+disallow_any_generics = true
